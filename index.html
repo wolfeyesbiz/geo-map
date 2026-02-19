@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Road Conditions Live</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface2: #1c2330;
+    --border: #30363d;
+    --accent: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --orange: #d29922;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --road: #2d3748;
+    --road-active: #58a6ff;
+    --road-flooded: #f85149;
+    --road-alt: #3fb950;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* Header */
+  .header {
+    padding: 14px 20px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    z-index: 10;
+  }
+  .header-title {
+    font-family: 'Syne', sans-serif;
+    font-weight: 800;
+    font-size: 18px;
+    letter-spacing: -0.3px;
+  }
+  .header-title span { color: var(--accent); }
+  .live-badge {
+    display: flex; align-items: center; gap: 5px;
+    background: rgba(248,81,73,0.15);
+    border: 1px solid rgba(248,81,73,0.3);
+    border-radius: 20px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--red);
+    letter-spacing: 0.5px;
+  }
+  .live-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--red);
+    animation: pulse 1.5s infinite;
+  }
+  @keyframes pulse {
+    0%,100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.5; transform: scale(0.7); }
+  }
+
+  /* Route Info Bar */
+  .route-bar {
+    background: var(--surface2);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .route-point {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 13px; font-weight: 500;
+  }
+  .dot-start { width: 10px; height: 10px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+  .dot-end { width: 10px; height: 10px; border-radius: 50%; background: var(--red); flex-shrink: 0; }
+  .route-arrow { color: var(--muted); font-size: 16px; flex: 1; text-align: center; }
+  .time-badge {
+    background: rgba(88,166,255,0.12);
+    border: 1px solid rgba(88,166,255,0.25);
+    border-radius: 20px;
+    padding: 4px 12px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    font-family: 'Syne', sans-serif;
+    transition: all 0.4s ease;
+    white-space: nowrap;
+  }
+  .time-badge.rerouted {
+    background: rgba(63,185,80,0.12);
+    border-color: rgba(63,185,80,0.25);
+    color: var(--green);
+  }
+  .time-badge.flooded-warn {
+    background: rgba(248,81,73,0.12);
+    border-color: rgba(248,81,73,0.25);
+    color: var(--red);
+  }
+
+  /* Map container */
+  .map-container {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .map-scene {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.6s cubic-bezier(0.4,0,0.2,1), perspective 0.6s;
+    transform-origin: center 60%;
+  }
+  .map-scene.view-3d {
+    perspective: 600px;
+    transform: perspective(600px) rotateX(42deg) scale(1.1) translateY(-30px);
+  }
+  canvas#mapCanvas {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  /* Status overlay */
+  .status-overlay {
+    position: absolute;
+    top: 12px; left: 12px;
+    display: flex; flex-direction: column; gap: 8px;
+    z-index: 5;
+  }
+  .status-chip {
+    background: rgba(13,17,23,0.85);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 11px;
+    display: flex; align-items: center; gap: 6px;
+    backdrop-filter: blur(8px);
+  }
+  .status-chip .chip-icon { font-size: 13px; }
+
+  /* Flood alert */
+  .flood-alert {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) scale(0);
+    background: rgba(248,81,73,0.95);
+    color: #fff;
+    border-radius: 16px;
+    padding: 18px 28px;
+    text-align: center;
+    z-index: 20;
+    pointer-events: none;
+    transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1), opacity 0.3s;
+    opacity: 0;
+    box-shadow: 0 8px 32px rgba(248,81,73,0.4);
+  }
+  .flood-alert.show {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+  .flood-alert h3 { font-family: 'Syne', sans-serif; font-size: 18px; margin-bottom: 4px; }
+  .flood-alert p { font-size: 12px; opacity: 0.9; }
+
+  /* Legend */
+  .legend {
+    position: absolute;
+    bottom: 12px; left: 12px;
+    background: rgba(13,17,23,0.85);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 10px;
+    color: var(--muted);
+    backdrop-filter: blur(8px);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .legend-line { width: 20px; height: 3px; border-radius: 2px; }
+
+  /* Bottom controls */
+  .controls {
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: 12px 16px 20px;
+    display: flex;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .btn {
+    flex: 1;
+    padding: 13px 8px;
+    border: none;
+    border-radius: 12px;
+    font-family: 'DM Sans', sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    transition: all 0.15s ease;
+    position: relative;
+    overflow: hidden;
+  }
+  .btn:active { transform: scale(0.96); }
+
+  .btn-view {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .btn-view.active {
+    background: rgba(88,166,255,0.12);
+    border-color: rgba(88,166,255,0.4);
+    color: var(--accent);
+  }
+
+  .btn-flood {
+    background: rgba(248,81,73,0.12);
+    border: 1px solid rgba(248,81,73,0.35);
+    color: var(--red);
+    font-weight: 700;
+  }
+  .btn-flood.flooded {
+    background: rgba(248,81,73,0.25);
+    border-color: var(--red);
+    animation: floodPulse 2s infinite;
+  }
+  @keyframes floodPulse {
+    0%,100% { box-shadow: 0 0 0 0 rgba(248,81,73,0.4); }
+    50% { box-shadow: 0 0 0 8px rgba(248,81,73,0); }
+  }
+
+  .btn-reset {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    flex: 0.6;
+  }
+
+  .btn-icon { font-size: 16px; }
+
+  /* Node selector */
+  .node-hint {
+    position: absolute;
+    bottom: 8px; right: 12px;
+    font-size: 10px;
+    color: var(--muted);
+    text-align: right;
+  }
+
+  /* Info toast */
+  .toast {
+    position: absolute;
+    bottom: 70px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 8px 16px;
+    font-size: 12px;
+    color: var(--muted);
+    opacity: 0;
+    transition: all 0.3s ease;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 15;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-title">Road<span>Live</span></div>
+  <div class="live-badge"><div class="live-dot"></div>LIVE</div>
+</div>
+
+<div class="route-bar">
+  <div class="route-point"><div class="dot-start"></div><span id="startLabel">City Center</span></div>
+  <div class="route-arrow">→</div>
+  <div class="route-point"><div class="dot-end"></div><span id="endLabel">Airport</span></div>
+  <div class="time-badge" id="timeBadge">⏱ 12 min</div>
+</div>
+
+<div class="map-container">
+  <div class="map-scene" id="mapScene">
+    <canvas id="mapCanvas"></canvas>
+  </div>
+
+  <div class="status-overlay">
+    <div class="status-chip" id="condChip">
+      <span class="chip-icon">🟢</span>
+      <span id="condText">All Roads Clear</span>
+    </div>
+    <div class="status-chip" id="viewChip">
+      <span class="chip-icon">🗺️</span>
+      <span id="viewText">2D View</span>
+    </div>
+  </div>
+
+  <div class="flood-alert" id="floodAlert">
+    <h3>⚠️ FLOOD DETECTED</h3>
+    <p>Rerouting via alternate path...</p>
+  </div>
+
+  <div class="legend">
+    <div class="legend-item"><div class="legend-line" style="background:#2d3748"></div><span>Road</span></div>
+    <div class="legend-item"><div class="legend-line" style="background:#58a6ff"></div><span>Active Route</span></div>
+    <div class="legend-item"><div class="legend-line" style="background:#f85149"></div><span>Flooded</span></div>
+    <div class="legend-item"><div class="legend-line" style="background:#3fb950"></div><span>Alternate</span></div>
+  </div>
+
+  <div class="node-hint" id="nodeHint">Tap a node to change destination</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="controls">
+  <button class="btn btn-view" id="btn2d" onclick="setView('2d')">
+    <span class="btn-icon">🗺️</span>2D Map
+  </button>
+  <button class="btn btn-view" id="btn3d" onclick="setView('3d')">
+    <span class="btn-icon">🏙️</span>3D View
+  </button>
+  <button class="btn btn-flood" id="btnFlood" onclick="toggleFlood()">
+    <span class="btn-icon">🌊</span>Flood
+  </button>
+  <button class="btn btn-reset" onclick="resetAll()">↺ Reset</button>
+</div>
+
+<script>
+// ─── Graph Definition ───────────────────────────────────────────
+const CANVAS_W = 380;
+const CANVAS_H = 480;
+
+// Named nodes with positions
+const nodes = {
+  A: { x: 60,  y: 80,  label: 'City Center',   short: 'CC' },
+  B: { x: 190, y: 60,  label: 'Market St',      short: 'MK' },
+  C: { x: 320, y: 80,  label: 'North Hub',      short: 'NH' },
+  D: { x: 50,  y: 200, label: 'West Park',      short: 'WP' },
+  E: { x: 190, y: 195, label: 'Central Cross',  short: 'CX' },
+  F: { x: 330, y: 205, label: 'East Ave',       short: 'EA' },
+  G: { x: 60,  y: 330, label: 'South Gate',     short: 'SG' },
+  H: { x: 190, y: 340, label: 'Harbor Rd',      short: 'HR' },
+  I: { x: 330, y: 330, label: 'Airport',         short: 'AP' },
+  J: { x: 120, y: 265, label: 'Junction',       short: 'JN' },
+};
+
+// Edges: [from, to, weight(minutes), type]
+// type: 'highway'|'road'|'alley'
+const edges = [
+  ['A','B',3,'highway'],
+  ['B','C',4,'highway'],
+  ['A','D',4,'road'],
+  ['B','E',4,'road'],
+  ['C','F',4,'road'],
+  ['D','E',3,'road'],
+  ['E','F',3,'highway'],
+  ['D','G',4,'road'],
+  ['E','H',4,'road'],
+  ['F','I',5,'highway'],
+  ['G','H',4,'road'],
+  ['H','I',3,'road'],
+  ['D','J',2,'alley'],
+  ['J','H',3,'alley'],
+  ['G','J',2,'alley'],
+  ['A','E',6,'road'],
+  ['B','F',5,'road'],
+];
+
+// ─── State ───────────────────────────────────────────────────────
+let startNode = 'A';
+let endNode   = 'I';
+let floodedEdges = new Set(); // e.g. "A-B"
+let isFlooded = false;
+let is3D = false;
+let currentPath = [];
+let altPath = [];
+let animFrame = 0;
+let animHandle;
+
+// ─── Dijkstra ────────────────────────────────────────────────────
+function edgeKey(a, b) { return [a,b].sort().join('-'); }
+
+function dijkstra(start, end, blocked = new Set()) {
+  const dist = {}, prev = {}, visited = new Set();
+  Object.keys(nodes).forEach(n => dist[n] = Infinity);
+  dist[start] = 0;
+  const pq = [[0, start]];
+
+  while (pq.length) {
+    pq.sort((a,b)=>a[0]-b[0]);
+    const [d, u] = pq.shift();
+    if (visited.has(u)) continue;
+    visited.add(u);
+    if (u === end) break;
+
+    for (const [a,b,w] of edges) {
+      const key = edgeKey(a,b);
+      if (blocked.has(key)) continue;
+      let neighbor = null;
+      if (a === u) neighbor = b;
+      if (b === u) neighbor = a;
+      if (!neighbor) continue;
+      const nd = d + w;
+      if (nd < dist[neighbor]) {
+        dist[neighbor] = nd;
+        prev[neighbor] = u;
+        pq.push([nd, neighbor]);
+      }
+    }
+  }
+
+  if (!isFinite(dist[end])) return { path: [], cost: Infinity };
+  const path = [];
+  let cur = end;
+  while (cur) { path.unshift(cur); cur = prev[cur]; }
+  return { path, cost: dist[end] };
+}
+
+function computeRoutes() {
+  const main = dijkstra(startNode, endNode, floodedEdges);
+  currentPath = main.path;
+  const mainCost = main.cost;
+
+  // Alt path blocks one extra edge of main path
+  let altCost = Infinity;
+  altPath = [];
+  if (currentPath.length > 1) {
+    const mid = Math.floor(currentPath.length / 2);
+    const blockExtra = new Set(floodedEdges);
+    if (mid > 0) blockExtra.add(edgeKey(currentPath[mid-1], currentPath[mid]));
+    const alt = dijkstra(startNode, endNode, blockExtra);
+    altPath = alt.path;
+    altCost = alt.cost;
+  }
+
+  return mainCost;
+}
+
+// ─── Canvas Drawing ──────────────────────────────────────────────
+const canvas = document.getElementById('mapCanvas');
+const ctx    = canvas.getContext('2d');
+
+function resizeCanvas() {
+  const container = document.querySelector('.map-container');
+  const ratio = window.devicePixelRatio || 1;
+  const maxW = Math.min(container.clientWidth, 420);
+  const maxH = container.clientHeight - 4;
+  const scale = Math.min(maxW / CANVAS_W, maxH / CANVAS_H, 1.2);
+  canvas.style.width  = (CANVAS_W * scale) + 'px';
+  canvas.style.height = (CANVAS_H * scale) + 'px';
+  canvas.width  = CANVAS_W * ratio;
+  canvas.height = CANVAS_H * ratio;
+  ctx.scale(ratio, ratio);
+}
+
+function pathContainsEdge(path, a, b) {
+  for (let i = 0; i < path.length - 1; i++) {
+    if ((path[i]===a && path[i+1]===b) || (path[i]===b && path[i+1]===a)) return true;
+  }
+  return false;
+}
+
+function draw() {
+  animFrame++;
+  ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+
+  // Background grid (subtle)
+  ctx.strokeStyle = 'rgba(48,54,61,0.25)';
+  ctx.lineWidth = 0.5;
+  for (let x = 0; x < CANVAS_W; x += 30) {
+    ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,CANVAS_H); ctx.stroke();
+  }
+  for (let y = 0; y < CANVAS_H; y += 30) {
+    ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(CANVAS_W,y); ctx.stroke();
+  }
+
+  // ── Draw Edges ──────────────────────────────────────────────────
+  for (const [a, b, w, type] of edges) {
+    const na = nodes[a], nb = nodes[b];
+    const key = edgeKey(a, b);
+    const isOnMain = pathContainsEdge(currentPath, a, b);
+    const isOnAlt  = pathContainsEdge(altPath, a, b);
+    const isFlood  = floodedEdges.has(key);
+
+    // Road width by type
+    const width = type === 'highway' ? 7 : type === 'road' ? 5 : 3;
+
+    ctx.lineCap = 'round';
+
+    // Shadow
+    ctx.shadowColor = 'transparent';
+
+    if (isFlood) {
+      // Flooded road — red with wave animation
+      const dashOff = (animFrame * 0.8) % 20;
+      ctx.strokeStyle = '#f85149';
+      ctx.lineWidth = width + 2;
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath(); ctx.moveTo(na.x,na.y); ctx.lineTo(nb.x,nb.y); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.setLineDash([10, 6]);
+      ctx.lineDashOffset = -dashOff;
+      ctx.strokeStyle = '#f85149';
+      ctx.lineWidth = width;
+      ctx.shadowColor = '#f85149';
+      ctx.shadowBlur = 8;
+      ctx.beginPath(); ctx.moveTo(na.x,na.y); ctx.lineTo(nb.x,nb.y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
+    } else if (isOnMain) {
+      // Active route — animated blue
+      const dashOff = -(animFrame * 1.2) % 20;
+      ctx.strokeStyle = '#30363d';
+      ctx.lineWidth = width + 4;
+      ctx.beginPath(); ctx.moveTo(na.x,na.y); ctx.lineTo(nb.x,nb.y); ctx.stroke();
+      ctx.strokeStyle = '#58a6ff';
+      ctx.lineWidth = width;
+      ctx.shadowColor = '#58a6ff';
+      ctx.shadowBlur = 10;
+      ctx.setLineDash([12, 6]);
+      ctx.lineDashOffset = dashOff;
+      ctx.beginPath(); ctx.moveTo(na.x,na.y); ctx.lineTo(nb.x,nb.y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
+    } else if (isOnAlt && isFlooded) {
+      // Alternate route when flooded
+      ctx.strokeStyle = '#30363d';
+      ctx.lineWidth = width + 4;
+      ctx.beginPath(); ctx.moveTo(na.x,na.y); ctx.lineTo(nb.x,nb.y); ctx.stroke();
+      ctx.strokeStyle = '#3fb950';
+      ctx.lineWidth = width;
+      ctx.shadowColor = '#3fb950';
+      ctx.shadowBlur = 8;
+      ctx.globalAlpha = 0.7;
+      ctx.setLineDash([8, 8]);
+      ctx.lineDashOffset = (animFrame * 0.6) % 16;
+      ctx.beginPath(); ctx.moveTo(na.x,na.y); ctx.lineTo(nb.x,nb.y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      ctx.shadowBlur = 0;
+    } else {
+      // Normal road
+      ctx.strokeStyle = type === 'highway' ? '#2a3240' : '#232b38';
+      ctx.lineWidth = width;
+      ctx.beginPath(); ctx.moveTo(na.x,na.y); ctx.lineTo(nb.x,nb.y); ctx.stroke();
+      // Center line
+      if (type === 'highway') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([8, 10]);
+        ctx.beginPath(); ctx.moveTo(na.x,na.y); ctx.lineTo(nb.x,nb.y); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+
+  // ── Draw Nodes ──────────────────────────────────────────────────
+  for (const [id, nd] of Object.entries(nodes)) {
+    const isStart = id === startNode;
+    const isEnd   = id === endNode;
+    const onPath  = currentPath.includes(id) || (isFlooded && altPath.includes(id));
+
+    // Glow
+    if (isStart || isEnd || onPath) {
+      const gcolor = isStart ? '#3fb950' : isEnd ? '#f85149' : '#58a6ff';
+      ctx.shadowColor = gcolor;
+      ctx.shadowBlur = 16;
+    }
+
+    // Outer ring
+    ctx.beginPath();
+    ctx.arc(nd.x, nd.y, isStart||isEnd ? 14 : 10, 0, Math.PI*2);
+    ctx.fillStyle = '#0d1117';
+    ctx.fill();
+    ctx.strokeStyle = isStart ? '#3fb950' : isEnd ? '#f85149' : onPath ? '#58a6ff' : '#30363d';
+    ctx.lineWidth = isStart||isEnd ? 3 : 2;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Inner dot
+    ctx.beginPath();
+    ctx.arc(nd.x, nd.y, isStart||isEnd ? 6 : 4, 0, Math.PI*2);
+    ctx.fillStyle = isStart ? '#3fb950' : isEnd ? '#f85149' : onPath ? '#58a6ff' : '#444d56';
+    ctx.fill();
+
+    // Label
+    ctx.font = `${isStart||isEnd ? '700 10px' : '500 9px'} DM Sans, sans-serif`;
+    ctx.fillStyle = isStart||isEnd ? '#e6edf3' : onPath ? '#58a6ff' : '#8b949e';
+    ctx.textAlign = 'center';
+    ctx.fillText(nd.short, nd.x, nd.y + (isStart||isEnd ? 25 : 22));
+
+    // Start/End icons
+    if (isStart) {
+      ctx.font = '10px sans-serif';
+      ctx.fillText('🟢', nd.x, nd.y - 18);
+    }
+    if (isEnd) {
+      ctx.font = '10px sans-serif';
+      ctx.fillText('📍', nd.x, nd.y - 18);
+    }
+  }
+
+  // 3D road lanes effect
+  if (is3D) {
+    draw3DLanes();
+  }
+
+  animHandle = requestAnimationFrame(draw);
+}
+
+function draw3DLanes() {
+  // Extra depth shadows for 3D mode
+  for (const [a, b, w, type] of edges) {
+    if (type !== 'highway') continue;
+    const na = nodes[a], nb = nodes[b];
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(na.x + 3, na.y + 5);
+    ctx.lineTo(nb.x + 3, nb.y + 5);
+    ctx.stroke();
+  }
+}
+
+// ─── Flood Logic ────────────────────────────────────────────────
+function toggleFlood() {
+  if (isFlooded) {
+    // Clear flood
+    resetAll();
+    return;
+  }
+  isFlooded = true;
+
+  // Flood the middle segment of current path
+  if (currentPath.length > 2) {
+    const mid = Math.floor(currentPath.length / 2);
+    const key = edgeKey(currentPath[mid-1], currentPath[mid]);
+    floodedEdges.add(key);
+    // Also flood one more
+    if (mid + 1 < currentPath.length) {
+      floodedEdges.add(edgeKey(currentPath[mid], currentPath[mid+1]));
+    }
+  } else if (currentPath.length === 2) {
+    floodedEdges.add(edgeKey(currentPath[0], currentPath[1]));
+  }
+
+  const cost = computeRoutes();
+
+  // Show alert
+  const alert = document.getElementById('floodAlert');
+  alert.classList.add('show');
+  setTimeout(() => alert.classList.remove('show'), 2500);
+
+  // Update UI
+  updateUI(cost);
+  document.getElementById('btnFlood').classList.add('flooded');
+  document.getElementById('btnFlood').innerHTML = '<span class="btn-icon">🌊</span>Flooded';
+
+  showToast('⚠️ Main route flooded! Alternate path found.');
+}
+
+function resetAll() {
+  floodedEdges.clear();
+  isFlooded = false;
+  const cost = computeRoutes();
+  updateUI(cost);
+  document.getElementById('btnFlood').classList.remove('flooded');
+  document.getElementById('btnFlood').innerHTML = '<span class="btn-icon">🌊</span>Flood';
+  document.getElementById('condChip').innerHTML = '<span class="chip-icon">🟢</span><span>All Roads Clear</span>';
+  showToast('✅ Roads cleared. Normal route restored.');
+}
+
+function updateUI(cost) {
+  const badge = document.getElementById('timeBadge');
+  if (!isFinite(cost)) {
+    badge.textContent = '⛔ No Route';
+    badge.className = 'time-badge flooded-warn';
+    document.getElementById('condChip').innerHTML = '<span class="chip-icon">🔴</span><span>No Route Available</span>';
+  } else if (isFlooded) {
+    badge.textContent = `⏱ ${cost} min`;
+    badge.className = 'time-badge rerouted';
+    document.getElementById('condChip').innerHTML = '<span class="chip-icon">🟡</span><span>Flood • Rerouted</span>';
+  } else {
+    badge.textContent = `⏱ ${cost} min`;
+    badge.className = 'time-badge';
+  }
+  document.getElementById('startLabel').textContent = nodes[startNode].label;
+  document.getElementById('endLabel').textContent   = nodes[endNode].label;
+}
+
+// ─── View Toggle ────────────────────────────────────────────────
+function setView(v) {
+  is3D = v === '3d';
+  const scene = document.getElementById('mapScene');
+  if (is3D) {
+    scene.classList.add('view-3d');
+    document.getElementById('btn3d').classList.add('active');
+    document.getElementById('btn2d').classList.remove('active');
+    document.getElementById('viewText').textContent = '3D View';
+    document.getElementById('viewChip').querySelector('.chip-icon').textContent = '🏙️';
+    showToast('🏙️ 3D perspective enabled');
+  } else {
+    scene.classList.remove('view-3d');
+    document.getElementById('btn2d').classList.add('active');
+    document.getElementById('btn3d').classList.remove('active');
+    document.getElementById('viewText').textContent = '2D View';
+    document.getElementById('viewChip').querySelector('.chip-icon').textContent = '🗺️';
+  }
+}
+
+// ─── Node Tap (change destination) ──────────────────────────────
+canvas.addEventListener('click', function(e) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = CANVAS_W / rect.width;
+  const scaleY = CANVAS_H / rect.height;
+  const mx = (e.clientX - rect.left) * scaleX;
+  const my = (e.clientY - rect.top)  * scaleY;
+
+  let closest = null, minDist = 28;
+  for (const [id, nd] of Object.entries(nodes)) {
+    const dist = Math.hypot(mx - nd.x, my - nd.y);
+    if (dist < minDist) { minDist = dist; closest = id; }
+  }
+
+  if (closest && closest !== startNode) {
+    if (closest === endNode) {
+      showToast('Already the destination!');
+      return;
+    }
+    endNode = closest;
+    floodedEdges.clear();
+    isFlooded = false;
+    document.getElementById('btnFlood').classList.remove('flooded');
+    document.getElementById('btnFlood').innerHTML = '<span class="btn-icon">🌊</span>Flood';
+    const cost = computeRoutes();
+    updateUI(cost);
+    showToast(`📍 Destination: ${nodes[closest].label}`);
+  }
+});
+
+// ─── Toast ───────────────────────────────────────────────────────
+let toastTimer;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+// ─── Init ────────────────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  resizeCanvas();
+});
+
+resizeCanvas();
+setView('2d');
+const initCost = computeRoutes();
+updateUI(initCost);
+draw();
+
+// Hide node hint after 3 seconds
+setTimeout(() => {
+  document.getElementById('nodeHint').style.opacity = '0';
+  document.getElementById('nodeHint').style.transition = 'opacity 0.5s';
+}, 3000);
+</script>
+</body>
+</html>
